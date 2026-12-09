@@ -96,6 +96,8 @@ class GatewayWeReadApi:
         if not self.skill_version:
             self.skill_version = DEFAULT_GATEWAY_SKILL_VERSION
         self.timeout = _int_env("WEREAD_API_TIMEOUT", 30)
+        self.min_request_interval = max(0, _int_env("WEREAD_REQUEST_INTERVAL_SECONDS", 0))
+        self.next_request_at = 0
         self.session = requests.Session()
         self.session.headers.update(
             {
@@ -112,6 +114,10 @@ class GatewayWeReadApi:
         last_error = None
         for attempt in range(3):
             try:
+                wait = self.next_request_at - time.monotonic()
+                if wait > 0:
+                    time.sleep(wait)
+                self.next_request_at = time.monotonic() + self.min_request_interval
                 response = self.session.post(GATEWAY_URL, json=payload, timeout=self.timeout)
                 if response.status_code == 429:
                     raise WeReadRateLimitError("%s: gateway rate limit" % api_name)
