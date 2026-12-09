@@ -17,7 +17,7 @@ from github_heatmap.cli import main as github_heatmap_main
 
 GATEWAY_URL = "https://i.weread.qq.com/api/agent/gateway"
 GATEWAY_HOST = "i.weread.qq.com"
-DEFAULT_GATEWAY_SKILL_VERSION = "1.0.4"
+DEFAULT_GATEWAY_SKILL_VERSION = "1.0.6"
 _ORIGINAL_GETADDRINFO = socket.getaddrinfo
 _GATEWAY_IPV4_FORCED = False
 
@@ -122,7 +122,12 @@ class GatewayWeReadApi:
 
     @staticmethod
     def _raise_for_gateway_error(api_name, data):
-        if "upgrade_info" in data:
+        errcode = data.get("errcode")
+        if errcode not in (None, 0):
+            message = data.get("errmsg") or data.get("message") or data.get("errstr") or str(errcode)
+            raise WeReadGatewayError("%s: %s" % (api_name, message))
+        # A successful business response may include an advisory upgrade notice.
+        if "upgrade_info" in data and not data.keys() - {"upgrade_info", "errcode", "errmsg", "message", "errstr"}:
             upgrade_info = data.get("upgrade_info") or {}
             message = upgrade_info.get("message", "gateway skill requires upgrade")
             details = [message]
@@ -133,10 +138,6 @@ class GatewayWeReadApi:
             if upgrade_url:
                 details.append("upgrade_url=%s" % upgrade_url)
             raise WeReadGatewayError("%s: %s" % (api_name, "; ".join(details)))
-        errcode = data.get("errcode")
-        if errcode not in (None, 0):
-            message = data.get("errmsg") or data.get("message") or data.get("errstr") or str(errcode)
-            raise WeReadGatewayError("%s: %s" % (api_name, message))
 
     def get_bookshelf(self):
         data = self._call("/shelf/sync")
