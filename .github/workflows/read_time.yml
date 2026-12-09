@@ -50,6 +50,8 @@ jobs:
           test -n "$NOTION_PAGE" || (echo "::error::Missing NOTION_PAGE secret" && exit 1)
 
       - name: Generate heatmap
+        env:
+          WEREAD_RUN_CACHE: ${{ runner.temp }}
         shell: bash
         run: |
           rm -rf ./OUT_FOLDER
@@ -84,4 +86,6 @@ jobs:
           fi
 
       - name: Sync read time
+        env:
+          WEREAD_RUN_CACHE: ${{ runner.temp }}
         run: read_time

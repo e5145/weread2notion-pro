@@ -3,6 +3,7 @@ import calendar
 import datetime as dt
 import html
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -23,6 +24,10 @@ _GATEWAY_IPV4_FORCED = False
 
 
 class WeReadGatewayError(RuntimeError):
+    pass
+
+
+class WeReadRateLimitError(WeReadGatewayError):
     pass
 
 
@@ -108,12 +113,24 @@ class GatewayWeReadApi:
         for attempt in range(3):
             try:
                 response = self.session.post(GATEWAY_URL, json=payload, timeout=self.timeout)
+                if response.status_code == 429:
+                    raise WeReadRateLimitError("%s: gateway rate limit" % api_name)
+                if response.status_code == 499 or response.ok:
+                    data = response.json()
+                    if data.get("errcode") == -2014:
+                        raise WeReadRateLimitError("%s: gateway rate limit" % api_name)
                 if not response.ok:
                     text = response.text[:400].replace("\r", " ").replace("\n", " ")
                     raise WeReadGatewayError("%s HTTP %s %s" % (api_name, response.status_code, text))
-                data = response.json()
                 self._raise_for_gateway_error(api_name, data)
                 return data
+            except WeReadRateLimitError:
+                if attempt == 2:
+                    raise
+                retry_after = response.headers.get("Retry-After", "")
+                delay = max(60 * (attempt + 1), int(retry_after) if retry_after.isdigit() else 0)
+                print("%s rate limited; retrying in %s seconds" % (api_name, delay), flush=True)
+                time.sleep(delay)
             except Exception as exc:  # noqa: BLE001 - this shim keeps retries compact.
                 last_error = exc
                 if attempt < 2:
@@ -203,6 +220,8 @@ class GatewayWeReadApi:
         if self._readinfo_supported:
             try:
                 return self._call("/book/readinfo", **params)
+            except WeReadRateLimitError:
+                raise
             except WeReadGatewayError:
                 self._readinfo_supported = False
         return self._get_progress_read_info(bookId)
@@ -271,21 +290,28 @@ class GatewayWeReadApi:
         read_times = {}
         now = dt.datetime.now()
         for year in self._read_data_years(now.year):
-            last_month = now.month if year == now.year else 12
-            for month in range(1, last_month + 1):
-                base_time = int(dt.datetime(year, month, 15, 12, 0, 0).timestamp())
-                data = self._call("/readdata/detail", mode="monthly", baseTime=base_time)
-                for key, value in (data.get("readTimes") or {}).items():
-                    read_times[str(key)] = value
+            for key, value in self.get_year_read_times(year).items():
+                read_times[str(key)] = value
         return {"readTimes": read_times}
 
     def get_year_read_times(self, year):
+        cache_dir = os.getenv("WEREAD_RUN_CACHE")
+        cache_path = os.path.join(cache_dir, "weread-times-%d.json" % year) if cache_dir else None
+        if cache_path and os.path.isfile(cache_path):
+            with open(cache_path, encoding="utf-8") as stream:
+                return {int(key): value for key, value in json.load(stream).items()}
         read_times = {}
-        for month in range(1, 13):
+        now = dt.datetime.now()
+        last_month = now.month if year == now.year else 12
+        for month in range(1, last_month + 1):
             base_time = int(dt.datetime(year, month, 15, 12, 0, 0).timestamp())
             data = self._call("/readdata/detail", mode="monthly", baseTime=base_time)
             for key, value in (data.get("readTimes") or {}).items():
                 read_times[int(key)] = int(value or 0)
+        if cache_path:
+            with open(cache_path + ".tmp", "w", encoding="utf-8") as stream:
+                json.dump(read_times, stream)
+            os.replace(cache_path + ".tmp", cache_path)
         return read_times
 
     def _read_data_years(self, current_year):
