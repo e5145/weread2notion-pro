@@ -170,7 +170,7 @@ class GatewayWeReadApi:
                 progress.append(
                     {
                         "bookId": book.get("bookId"),
-                        "readingTime": book.get("readingTime") or book.get("recordReadingTime"),
+                        "readingTime": book.get("readingTime") if book.get("readingTime") is not None else book.get("recordReadingTime"),
                     }
                 )
             data["bookProgress"] = progress

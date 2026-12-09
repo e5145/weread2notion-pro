@@ -43,7 +43,11 @@ jobs:
           test -n "$NOTION_PAGE" || (echo "::error::Missing NOTION_PAGE secret" && exit 1)
 
       - name: Sync bookshelf
+        id: bookshelf
+        env:
+          PYTHONPATH: ${{ github.workspace }}
         run: book
 
       - name: Sync notes
+        if: ${{ !cancelled() && steps.bookshelf.outcome != 'skipped' }}
         run: weread
