@@ -52,9 +52,9 @@ class NotionHelper:
     block_type = "callout"
     sync_bookmark = True
     def __init__(self):
-        self.client = Client(auth=os.getenv("NOTION_TOKEN"), log_level=logging.ERROR)
+        self.client = Client(auth=os.getenv("NOTION_TOKEN").strip(), log_level=logging.ERROR)
         self.__cache = {}
-        self.page_id = self.extract_page_id(os.getenv("NOTION_PAGE"))
+        self.page_id = self.extract_page_id(os.getenv("NOTION_PAGE").strip())
         self.search_database(self.page_id)
         for key in self.database_name_dict.keys():
             if os.getenv(key) != None and os.getenv(key) != "":
@@ -114,6 +114,7 @@ class NotionHelper:
         else:
             raise Exception(f"获取NotionID失败，请检查输入的Url是否正确")
 
+    @retry(stop_max_attempt_number=3, wait_fixed=5000)
     def search_database(self, block_id):
         children = self.client.blocks.children.list(block_id=block_id)["results"]
         # 遍历子块
@@ -130,6 +131,7 @@ class NotionHelper:
             if "has_children" in child and child["has_children"]:
                 self.search_database(child["id"])
 
+    @retry(stop_max_attempt_number=3, wait_fixed=5000)
     def update_book_database(self):
         """更新数据库"""
         response = self.client.databases.retrieve(database_id=self.book_database_id)
@@ -164,7 +166,7 @@ class NotionHelper:
         """NeoDB先不添加了，现在受众还不广，可能有的小伙伴不知道是干什么的"""
         if len(update_properties) > 0:
             self.client.databases.update(database_id=id, properties=update_properties)
-
+    @retry(stop_max_attempt_number=3, wait_fixed=5000)
     def create_database(self):
         title = [
             {
@@ -194,6 +196,7 @@ class NotionHelper:
             properties=properties,
         ).get("id")    
         
+    @retry(stop_max_attempt_number=3, wait_fixed=5000)
     def create_setting_database(self):
         title = [
             {
@@ -239,6 +242,7 @@ class NotionHelper:
             properties=properties,
         ).get("id")
 
+    @retry(stop_max_attempt_number=3, wait_fixed=5000)
     def insert_to_setting_database(self):
         existing_pages = self.query(database_id=self.setting_database_id, filter={"property": "标题", "title": {"equals": "设置"}}).get("results")
         properties = {
@@ -265,7 +269,7 @@ class NotionHelper:
             )
   
         
-
+    @retry(stop_max_attempt_number=3, wait_fixed=5000)
     def update_heatmap(self, block_id, url):
         # 更新 image block 的链接
         return self.client.blocks.update(block_id=block_id, embed={"url": url})
@@ -451,7 +455,11 @@ class NotionHelper:
 
     @retry(stop_max_attempt_number=3, wait_fixed=5000)
     def delete_block(self, block_id):
-        return self.client.blocks.delete(block_id=block_id)
+        try:
+            return self.client.blocks.delete(block_id=block_id)
+        except Exception as e:
+            print(f"Error deleting block with ID {block_id}: {e}")
+            return None
 
     @retry(stop_max_attempt_number=3, wait_fixed=5000)
     def get_all_book(self):
@@ -462,6 +470,8 @@ class NotionHelper:
             bookId = get_property_value(result.get("properties").get("BookId"))
             books_dict[bookId] = {
                 "pageId": result.get("id"),
+                "lastReadingDate": get_property_value(result["properties"]["最后阅读时间"])
+                if result["properties"].get("最后阅读时间") else None,
                 "readingTime": get_property_value(
                     result.get("properties").get("阅读时长")
                 ),

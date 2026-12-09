@@ -15,7 +15,7 @@ def insert_book_to_notion(books, index, bookId):
     """插入Book到Notion"""
     book = {}
     if bookId in archive_dict:
-        book["书架分类"] = archive_dict.get(bookId)
+        book["书架分类"] = archive_dict.get(bookId).replace(',', '') if archive_dict.get(bookId) else None
     if bookId in notion_books:
         book.update(notion_books.get(bookId))
     bookInfo = weread_api.get_bookinfo(bookId)
@@ -155,6 +155,22 @@ archive_dict = {}
 notion_books = {}
 
 
+def reading_unchanged(stored, progress, shelf_book):
+    if shelf_book is None and progress is None:
+        return True
+    shelf_book = shelf_book or {}
+    if shelf_book.get("finishReading") in (0, 1):
+        if bool(shelf_book["finishReading"]) != (stored.get("status") == "已读"):
+            return False
+    duration = (progress or {}).get("readingTime")
+    if duration is not None:
+        return duration == stored.get("readingTime")
+    updated = shelf_book.get("readUpdateTime")
+    if updated == 0:
+        return stored.get("readingTime") == 0 and not stored.get("lastReadingDate")
+    return updated is not None and updated == stored.get("lastReadingDate")
+
+
 def main():
     global notion_books
     global archive_dict
@@ -162,17 +178,15 @@ def main():
     notion_books = notion_helper.get_all_book()
     bookProgress = bookshelf_books.get("bookProgress")
     bookProgress = {book.get("bookId"): book for book in bookProgress}
+    shelf_by_id = {book["bookId"]: book for book in bookshelf_books.get("books") or []}
     for archive in bookshelf_books.get("archive"):
-        name = archive.get("name")
+        name = (archive.get("name") or "").replace(",", "") or None
         bookIds = archive.get("bookIds")
         archive_dict.update({bookId: name for bookId in bookIds})
     not_need_sync = []
     for key, value in notion_books.items():
         if (
-            (
-                key not in bookProgress
-                or value.get("readingTime") == bookProgress.get(key).get("readingTime")
-            )
+            reading_unchanged(value, bookProgress.get(key), shelf_by_id.get(key))
             and (archive_dict.get(key) == value.get("category"))
             and (value.get("cover") is not None)
             and (
